@@ -5,16 +5,20 @@ A simple Android basic calculator app built with **Kotlin** and **Jetpack Compos
 ## Features
 
 - **Basic Arithmetic**: Addition (`+`), subtraction (`−`), multiplication (`×`), and division (`÷`) with proper operator precedence.
+- **Interactive Cursor / Text Pointer**: Tap anywhere inside the expression to place the blinking cursor, select text, or insert/delete digits and operators mid-expression — with the system soft keyboard suppressed.
+- **Syntax-Tinted Operators**: Operators (`+`, `−`, `×`, `÷`) and grouping symbols (`(`, `)`, `%`) are subtly color-highlighted for quick readability.
+- **Calculation History Drawer**: Tap the history icon or the bottom pill handle to browse past calculations, reload any expression, tap **Use** to insert a past result right at the cursor, or clear history.
+- **Copy to Clipboard**: Tap the copy icon or the live preview result to copy it, with an animated `"Copied"` badge.
 - **Smart Parentheses**: Single `( )` key that automatically inserts opening or closing parentheses, including implicit multiplication (e.g., `2(3+4)`).
 - **Percentage Support**: Handles standalone percentages (`50%` → `0.5`) as well as relative addition/subtraction (`200+10%` → `220`, `200−10%` → `180`, `200×10%` → `20`).
-- **Live Result Preview**: Displays the evaluated result beneath the expression as you type, gracefully trimming incomplete trailing operators.
-- **Decimal & Formatting Guards**: Prevents duplicate decimal points in a number, auto-prepends `0` when starting with `.`, formats numbers with commas, avoids floating-point rounding artifacts (e.g., `0.1 + 0.2 = 0.3`), and switches to scientific notation only for very large/small values.
-- **Error Handling**: Displays `"Can't divide by 0"` for division by zero and `"Format error"` for malformed expressions.
+- **Live Result Preview**: Animated preview line beneath the expression that evaluates as you type and gracefully trims incomplete trailing operators.
+- **Decimal & Formatting Guards**: Prevents duplicate decimal points in the number token around the cursor, auto-prepends `0` when starting with `.`, formats numbers with commas, avoids floating-point rounding artifacts (e.g., `0.1 + 0.2 = 0.3`), and switches to scientific notation only for very large/small values.
+- **Error Feedback**: Displays `"Can't divide by 0"` or `"Format error"` with a subtle horizontal shake animation and reject haptic feedback.
 - **Material 3 UI & Themes**:
   - Dynamic wallpaper colors on Android 12+ with fallback light/dark palettes matching the default Android Calculator.
-  - Rounded top display panel with auto-sizing, horizontally scrollable expression text.
-  - 5×4 keypad with circular-to-rounded-square press morph animation and haptic feedback.
-  - Custom backspace icon (`⌫`): tap to delete one character, long-press to clear all.
+  - Rounded top display panel with auto-sizing expression input and subtle left-edge scroll fade.
+  - 5×4 keypad with spring-animated circular-to-rounded-square press morph, subtle press scale, and haptic feedback.
+  - Custom vector-drawn icons (`⌫` backspace, history, copy); tap backspace to delete before the cursor/selection or long-press to clear all.
 - **Edge-to-Edge**: Adapts to system bars using `enableEdgeToEdge()`.
 
 ## Project Structure

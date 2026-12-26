@@ -13,8 +13,13 @@ sealed interface EvaluationResult {
     data object Empty : EvaluationResult
 }
 
+data class EditResult(
+    val text: String,
+    val cursor: Int
+)
+
 /**
- * Lightweight arithmetic evaluator for basic calculator expressions.
+ * Lightweight arithmetic evaluator & cursor-aware editor for basic calculator expressions.
  * Supports +, −, ×, ÷, parentheses with implicit multiplication, decimals, and %.
  */
 object CalculatorEngine {
@@ -23,74 +28,174 @@ object CalculatorEngine {
 
     fun isOperator(ch: Char): Boolean = ch == '+' || ch == '−' || ch == '-' || ch == '×' || ch == '÷'
 
+    fun isDisplayAccentChar(ch: Char): Boolean =
+        isOperator(ch) || ch == '(' || ch == ')' || ch == '%'
+
+    /**
+     * Inserts [digit] at the current selection/cursor range.
+     * Automatically inserts implicit '×' if typing a digit right after ')' or '%'.
+     */
+    fun insertDigit(text: String, selectionStart: Int, selectionEnd: Int, digit: String): EditResult {
+        val start = selectionStart.coerceIn(0, text.length)
+        val end = selectionEnd.coerceIn(start, text.length)
+        val before = text.substring(0, start)
+        val after = text.substring(end)
+
+        val prefix = if (before.lastOrNull() == ')' || before.lastOrNull() == '%') "×" else ""
+        val inserted = prefix + digit
+        return EditResult(before + inserted + after, start + inserted.length)
+    }
+
+    /**
+     * Inserts an arbitrary snippet (such as a history result) at the cursor,
+     * stripping grouping commas and avoiding accidental double operators.
+     */
+    fun insertSnippet(text: String, selectionStart: Int, selectionEnd: Int, snippet: String): EditResult {
+        val clean = snippet.replace(",", "")
+        val start = selectionStart.coerceIn(0, text.length)
+        val end = selectionEnd.coerceIn(start, text.length)
+        val before = text.substring(0, start)
+        val after = text.substring(end)
+        val needsMultiply = before.lastOrNull()?.let { it.isDigit() || it == ')' || it == '%' } == true &&
+            clean.firstOrNull()?.let { it.isDigit() || it == '(' || it == '.' } == true
+        val inserted = if (needsMultiply) "×$clean" else clean
+        return EditResult(before + inserted + after, start + inserted.length)
+    }
+
+    /**
+     * Legacy end-append operator helper kept for backwards compatibility.
+     */
     fun canAppendOperator(expression: String, op: Char): String {
-        if (expression.isEmpty()) {
-            return if (op == '−') "−" else ""
+        return insertOperator(expression, expression.length, expression.length, op).text
+    }
+
+    /**
+     * Cursor-aware operator insertion with smart replacement and negative operand support.
+     */
+    fun insertOperator(text: String, selectionStart: Int, selectionEnd: Int, op: Char): EditResult {
+        val start = selectionStart.coerceIn(0, text.length)
+        val end = selectionEnd.coerceIn(start, text.length)
+        val before = text.substring(0, start)
+        val after = text.substring(end)
+
+        // When replacing a selected range, evaluate against the left side
+        val newBefore = when {
+            before.isEmpty() -> {
+                if (op == '−') "−" else ""
+            }
+            before.last() == '(' -> {
+                if (op == '−') before + op else before
+            }
+            before.last() == '−' && before.length == 1 -> {
+                if (op == '−') before else ""
+            }
+            before.last() == '−' && before.length >= 2 && isOperator(before[before.length - 2]) -> {
+                if (op == '−') before else before.dropLast(2) + op
+            }
+            before.last() == '−' && before.length >= 2 && before[before.length - 2] == '(' -> {
+                before
+            }
+            op == '−' && (before.last() == '×' || before.last() == '÷') -> {
+                before + op
+            }
+            isOperator(before.last()) -> before.dropLast(1) + op
+            before.last() == '.' -> before.dropLast(1) + op
+            else -> before + op
         }
 
-        val last = expression.last()
-        return when {
-            last == '(' -> {
-                if (op == '−') expression + op else expression
-            }
-            last == '−' && expression.length == 1 -> {
-                if (op == '−') expression else ""
-            }
-            last == '−' && expression.length >= 2 && isOperator(expression[expression.length - 2]) -> {
-                // Replace the operator pair with the new operator (e.g., 5×− -> 5+)
-                if (op == '−') expression else expression.dropLast(2) + op
-            }
-            last == '−' && expression.length >= 2 && expression[expression.length - 2] == '(' -> {
-                if (op == '−') expression else expression
-            }
-            op == '−' && (last == '×' || last == '÷') -> {
-                // Allow negative right-hand operand like 5×−3 or 8÷−2
-                expression + op
-            }
-            isOperator(last) -> expression.dropLast(1) + op
-            last == '.' -> expression.dropLast(1) + op
-            else -> expression + op
-        }
+        return EditResult(newBefore + after, newBefore.length)
     }
 
     fun appendDecimal(expression: String): String {
-        if (expression.isEmpty()) return "0."
-        val last = expression.last()
-        if (isOperator(last) || last == '(') return expression + "0."
-        if (last == ')' || last == '%') return expression + "×0."
+        return insertDecimal(expression, expression.length, expression.length).text
+    }
 
-        // Check if current number segment already contains a decimal point
-        var i = expression.length - 1
-        while (i >= 0 && (expression[i].isDigit() || expression[i] == '.')) {
-            if (expression[i] == '.') return expression
-            i--
+    /**
+     * Cursor-aware decimal insertion that inspects the number token touching the cursor.
+     */
+    fun insertDecimal(text: String, selectionStart: Int, selectionEnd: Int): EditResult {
+        val start = selectionStart.coerceIn(0, text.length)
+        val end = selectionEnd.coerceIn(start, text.length)
+        val before = text.substring(0, start)
+        val after = text.substring(end)
+
+        // Check whether the number token around the cursor already has a decimal point
+        var leftIdx = before.length - 1
+        while (leftIdx >= 0 && (before[leftIdx].isDigit() || before[leftIdx] == '.')) {
+            if (before[leftIdx] == '.') return EditResult(text, end)
+            leftIdx--
         }
-        return "$expression."
+        var rightIdx = 0
+        while (rightIdx < after.length && (after[rightIdx].isDigit() || after[rightIdx] == '.')) {
+            if (after[rightIdx] == '.') return EditResult(text, end)
+            rightIdx++
+        }
+
+        val lastBefore = before.lastOrNull()
+        val inserted = when {
+            lastBefore == null || isOperator(lastBefore) || lastBefore == '(' -> "0."
+            lastBefore == ')' || lastBefore == '%' -> "×0."
+            else -> "."
+        }
+        return EditResult(before + inserted + after, before.length + inserted.length)
     }
 
     fun appendParenthesis(expression: String): String {
-        val openCount = expression.count { it == '(' }
-        val closeCount = expression.count { it == ')' }
-        val last = expression.lastOrNull()
+        return insertParenthesis(expression, expression.length, expression.length).text
+    }
+
+    /**
+     * Cursor-aware smart parentheses insertion based on unclosed '(' before the cursor.
+     */
+    fun insertParenthesis(text: String, selectionStart: Int, selectionEnd: Int): EditResult {
+        val start = selectionStart.coerceIn(0, text.length)
+        val end = selectionEnd.coerceIn(start, text.length)
+        val before = text.substring(0, start)
+        val after = text.substring(end)
+
+        val openCount = before.count { it == '(' }
+        val closeCount = before.count { it == ')' }
+        val last = before.lastOrNull()
 
         val shouldClose = openCount > closeCount &&
             last != null &&
             (last.isDigit() || last == ')' || last == '%' || last == '.')
 
-        return if (shouldClose) {
-            "$expression)"
-        } else {
-            "$expression("
-        }
+        val paren = if (shouldClose) ")" else "("
+        return EditResult(before + paren + after, before.length + 1)
     }
 
     fun appendPercent(expression: String): String {
-        if (expression.isEmpty()) return expression
-        val last = expression.last()
-        if (last.isDigit() || last == ')' || last == '.') {
-            return "$expression%"
+        return insertPercent(expression, expression.length, expression.length).text
+    }
+
+    fun insertPercent(text: String, selectionStart: Int, selectionEnd: Int): EditResult {
+        val start = selectionStart.coerceIn(0, text.length)
+        val end = selectionEnd.coerceIn(start, text.length)
+        val before = text.substring(0, start)
+        val after = text.substring(end)
+        val last = before.lastOrNull() ?: return EditResult(text, end)
+        return if (last.isDigit() || last == ')' || last == '.') {
+            EditResult("$before%$after", before.length + 1)
+        } else {
+            EditResult(text, end)
         }
-        return expression
+    }
+
+    /**
+     * Deletes the selected range if non-empty, or the single character immediately before the cursor.
+     */
+    fun backspace(text: String, selectionStart: Int, selectionEnd: Int): EditResult {
+        val start = selectionStart.coerceIn(0, text.length)
+        val end = selectionEnd.coerceIn(start, text.length)
+        if (text.isEmpty()) return EditResult("", 0)
+        return if (start != end) {
+            EditResult(text.removeRange(start, end), start)
+        } else if (start > 0) {
+            EditResult(text.removeRange(start - 1, start), start - 1)
+        } else {
+            EditResult(text, 0)
+        }
     }
 
     /**
@@ -108,20 +213,17 @@ object CalculatorEngine {
         if (expr.isEmpty()) return EvaluationResult.Empty
 
         if (forPreview) {
-            // Trim trailing incomplete operators for live preview
             while (expr.isNotEmpty() && (isAsciiOperator(expr.last()) || expr.last() == '.')) {
                 expr = expr.dropLast(1)
             }
             if (expr.isEmpty()) return EvaluationResult.Empty
 
-            // Auto-close unmatched opening parentheses for live preview
             val open = expr.count { it == '(' }
             val close = expr.count { it == ')' }
             if (open > close) {
                 expr += ")".repeat(open - close)
             }
 
-            // Don't show a preview if it's just a plain number with no operation
             val hasOperation = expr.any { it == '+' || it == '*' || it == '/' || it == '%' || it == '(' } ||
                 (expr.drop(1).any { it == '-' })
             if (!hasOperation) return EvaluationResult.Empty
@@ -154,7 +256,6 @@ object CalculatorEngine {
         if (value == 0.0) return "0"
 
         val absVal = abs(value)
-        // Use scientific notation only for very large or very small numbers
         if (absVal >= 1e12 || (absVal > 0 && absVal < 1e-9)) {
             val sciFormat = DecimalFormat("0.######E0", DecimalFormatSymbols(Locale.US))
             return sciFormat.format(value).replace('-', '−')
@@ -208,7 +309,6 @@ object CalculatorEngine {
         private fun parseTermWithOptionalPercent(base: Double): Double {
             val savedPos = pos
             val rawRight = parseTerm()
-            // Check if the term ended with '%' and was a simple single-number percentage (e.g., 200+10% -> 200+20)
             if (pos > savedPos && input[pos - 1] == '%') {
                 val segment = input.substring(savedPos, pos - 1)
                 if (segment.isNotEmpty() && segment.all { it.isDigit() || it == '.' }) {
@@ -237,7 +337,6 @@ object CalculatorEngine {
                         left /= right
                     }
                     ch == '(' -> {
-                        // Implicit multiplication: e.g. 2(3) or (2)(3)
                         left *= parseUnary()
                     }
                     else -> return left
@@ -271,7 +370,6 @@ object CalculatorEngine {
                         value /= 100.0
                     }
                     '(' -> {
-                        // Implicit multiplication after number/closing paren
                         value *= parsePrimary()
                     }
                     else -> return value
@@ -286,10 +384,10 @@ object CalculatorEngine {
             }
 
             if (input[pos] == '(') {
-                pos++ // '('
+                pos++
                 val value = parseExpression()
                 if (pos < input.length && input[pos] == ')') {
-                    pos++ // ')'
+                    pos++
                 } else {
                     throw IllegalArgumentException("Missing closing parenthesis")
                 }

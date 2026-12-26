@@ -58,4 +58,52 @@ class CalculatorEngineTest {
         assertEquals("5×−", CalculatorEngine.canAppendOperator("5×", '−'))
         assertEquals("5+", CalculatorEngine.canAppendOperator("5×−", '+'))
     }
+
+    @Test
+    fun cursorAwareDigitAndImplicitMultiply() {
+        val mid = CalculatorEngine.insertDigit("12+45", 2, 2, "3")
+        assertEquals("123+45", mid.text)
+        assertEquals(3, mid.cursor)
+
+        val afterParen = CalculatorEngine.insertDigit("(2+3)+4", 5, 5, "9")
+        assertEquals("(2+3)×9+4", afterParen.text)
+        assertEquals(7, afterParen.cursor)
+
+        val replaceSel = CalculatorEngine.insertDigit("12+345", 3, 6, "99")
+        assertEquals("12+99", replaceSel.text)
+        assertEquals(5, replaceSel.cursor)
+    }
+
+    @Test
+    fun cursorAwareDecimalOperatorAndBackspace() {
+        // Decimal guard checks both sides of cursor inside the same number token
+        val blockedDot = CalculatorEngine.insertDecimal("12.34", 2, 2)
+        assertEquals("12.34", blockedDot.text)
+
+        val allowedDot = CalculatorEngine.insertDecimal("12+34", 2, 2)
+        assertEquals("12.+34", allowedDot.text)
+        assertEquals(3, allowedDot.cursor)
+
+        // Backspace in the middle deletes only the character before the pointer
+        val midBs = CalculatorEngine.backspace("128×45", 3, 3)
+        assertEquals("12×45", midBs.text)
+        assertEquals(2, midBs.cursor)
+
+        // Backspace with selection deletes the selected range
+        val selBs = CalculatorEngine.backspace("128×45", 1, 4)
+        assertEquals("145", selBs.text)
+        assertEquals(1, selBs.cursor)
+
+        // Operator replacement at cursor
+        val midOp = CalculatorEngine.insertOperator("12+45", 3, 3, '×')
+        assertEquals("12×45", midOp.text)
+        assertEquals(3, midOp.cursor)
+    }
+
+    @Test
+    fun insertSnippetStripsCommasAndAddsImplicitMultiply() {
+        val snippet = CalculatorEngine.insertSnippet("2", 1, 1, "5,760")
+        assertEquals("2×5760", snippet.text)
+        assertEquals(6, snippet.cursor)
+    }
 }
